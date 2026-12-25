@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI Chat</title>
+<style>
+:root{--bg:#0d1117;--p:#161b22;--b:#30363d;--t:#e6edf3;--m:#8b949e;--g:#238636;--bl:#2f81f7}
+*{box-sizing:border-box;font-family:system-ui,sans-serif}
+body{margin:0;background:var(--bg);color:var(--t);height:100vh;display:flex;flex-direction:column}
+#auth{display:flex;align-items:center;justify-content:center;height:100vh;padding:16px}
+.card{background:var(--p);border:1px solid var(--b);padding:24px;border-radius:12px;width:100%;max-width:380px;display:flex;flex-direction:column;gap:10px}
+.card h2{margin:0;font-size:19px;text-align:center}
+.hint{font-size:13px;color:var(--m);line-height:1.4}.hint a{color:var(--bl);text-decoration:none}
+#app{display:none;flex-direction:column;height:100vh}
+header,.sbar,footer{background:var(--p);padding:8px 12px;border-bottom:1px solid var(--b);display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.sbar{background:#010409}footer{border-top:1px solid var(--b);border-bottom:none;flex-direction:column;align-items:stretch}
+input,select,button,textarea{background:var(--bg);color:var(--t);border:1px solid var(--b);padding:7px 10px;border-radius:6px;font-size:14px}
+button{background:var(--g);border:none;color:#fff;font-weight:600;cursor:pointer}
+button.sec{background:#21262d;border:1px solid var(--b);color:var(--t)}
+button:disabled{opacity:.5;cursor:not-allowed}
+#chat{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px;max-width:900px;width:100%;margin:0 auto}
+.msg{padding:10px 14px;border-radius:10px;line-height:1.45;white-space:pre-wrap;word-break:break-word}
+.msg img{max-width:100%;max-height:340px;border-radius:8px;margin-top:6px;display:block}
+.user{background:#1f6feb26;border:1px solid #388bfd66;align-self:flex-end;max-width:82%}
+.assistant{background:var(--p);border:1px solid var(--b);align-self:flex-start;max-width:90%}
+.error{background:#da363326;border:1px solid #f85149;color:#ffa198}
+.ibox{max-width:900px;width:100%;margin:0 auto;display:flex;gap:6px}
+textarea{flex:1;resize:none;height:46px}
+#prev{max-width:900px;width:100%;margin:0 auto 6px;display:none;align-items:center;gap:8px;background:var(--bg);padding:5px 8px;border-radius:6px;border:1px solid var(--b)}
+#prev img{height:40px;border-radius:4px}
+</style>
+</head>
+<body>
+<div id="auth">
+  <div class="card">
+    <h2>Вход через GitHub</h2>
+    <div class="hint">Вставьте токен с правом <b>gist</b>. Ключи сохранятся в приватный Gist.<br><a href="https://github.com" target="_blank">→ Создать токен в 1 клик</a></div>
+    <input id="ghIn" type="password" placeholder="ghp_...">
+    <button id="loginBtn">Войти</button>
+    <div id="st" class="hint" style="color:#ffa198"></div>
+  </div>
+</div>
+<div id="app">
+  <header>
+    <span id="uName" class="hint"></span>
+    <select id="mode">
+      <option value="chat">💬 Чат / Код</option>
+      <option value="image">🎨 Картинка</option>
+    </select>
+    <select id="mod">
+      <option value="deepseek-chat">DeepSeek</option>
+      <option value="gpt-6.2-sol">GPT 6.2 Sol</option>
+      <option value="gpt-6.3-astra">GPT 6.3 Astra</option>
+      <option value="claude-opus-5-6">Claude Opus</option>
+      <option value="dall-e-3">DALL-E 3</option>
+      <option value="flux">Flux</option>
+      <option value="custom">Своя модель...</option>
+    </select>
+    <input id="cMod" placeholder="ID модели" style="display:none;width:140px">
+    <button class="sec" id="loadBtn">Список API</button>
+    <button class="sec" id="togBtn">Ключи</button>
+    <button class="sec" id="clrBtn">Новый чат</button>
+    <button class="sec" id="outBtn" style="margin-left:auto">Выйти</button>
+  </header>
+  <div id="sbar" class="sbar">
+    <input id="url" style="flex:1" placeholder="Base URL (напр. https://gptunnel.ru)">
+    <input id="key" style="flex:1" type="password" placeholder="API Key (sk-...)">
+    <button id="saveBtn">Сохранить в Gist</button>
+  </div>
+  <div id="chat"></div>
+  <footer>
+    <div id="prev"><img id="pImg"><span class="hint">Фото прикреплено</span><button class="sec" style="margin-left:auto;padding:3px 7px" onclick="rmImg()">✕</button></div>
+    <div class="ibox">
+      <input type="file" id="fIn" accept="image/*" style="display:none">
+      <button class="sec" id="attBtn">📎</button>
+      <textarea id="pr" placeholder="Запрос или Ctrl+V для скриншота..."></textarea>
+      <button id="sndBtn">➤</button>
+    </div>
+  </footer>
+</div>
+<script>
+const GF='ai-chat-cfg.json',$=id=>document.getElementById(id);
+let tk=localStorage.getItem('gh_tk')||'',gid=null,msgs=[],imgB64=null;
+const gh=(p,o={})=>fetch('https://github.com'+p,{...o,headers:{Authorization:'Bearer '+tk,Accept:'application/vnd.github+json',...(o.headers||{})}}).then(r=>{if(!r.ok)throw new Error(r.status);return r.json()});
+async function login(t){
+  tk=t;$('st').textContent='Вход...';
+  try{
+    const u=await gh('/user');
+    localStorage.setItem('gh_tk',tk);
+    $('uName').textContent='@'+u.login;
+    const gs=await gh('/gists'),f=gs.find(g=>g.files&&g.files[GF]);
+    if(f){
+      gid=f.id;
+      const fg=await gh('/gists/'+gid);
+      const c=JSON.parse(fg.files[GF].content||'{}');
+      $('url').value=c.url||'https://gptunnel.ru';
+      $('key').value=c.key||'';
+      if(c.mod)setMod(c.mod);
+    }else{$('url').value='https://gptunnel.ru'}
+    $('auth').style.display='none';$('app').style.display='flex';
+  }catch(e){localStorage.removeItem('gh_tk');$('st').textContent='Ошибка токена'}
+}
+if(tk)login(tk);
+$('loginBtn').onclick=()=>{if($('ghIn').value.trim())login($('ghIn').value.trim())};
+async function save(){
+  const body=JSON.stringify({description:'AI Chat Config',public:false,files:{[GF]:{content:JSON.stringify({url:$('url').value.trim(),key:$('key').value.trim(),mod:getMod()})}}});
+  if(gid)await gh('/gists/'+gid,{method:'PATCH',body});
+  else{const c=await gh('/gists',{method:'POST',body});gid=c.id}
+}
+$('saveBtn').onclick=async()=>{$('saveBtn').disabled=true;try{await save();alert('Сохранено!')}catch(e){alert('Ошибка: '+e.message)}finally{$('saveBtn').disabled=false}};
+function setMod(m){
+  if([...$('mod').options].some(o=>o.value===m)){$('mod').value=m;$('cMod').style.display='none'}
+  else{$('mod').value='custom';$('cMod').style.display='inline-block';$('cMod').value=m}
+}
+const getMod=()=>$('mod').value==='custom'?$('cMod').value.trim():$('mod').value;
+$('mod').onchange=()=>{$('cMod').style.display=$('mod').value==='custom'?'inline-block':'none';if(gid)save()};
+$('loadBtn').onclick=async()=>{
+  const u=$('url').value.trim().replace(/\/+$/,''),k=$('key').value.trim();
+  if(!u||!k)return alert('Введи URL и Key');
+  try{
+    const r=await fetch(u+'/models',{headers:{Authorization:'Bearer '+k}}),j=await r.json(),cur=getMod();
+    $('mod').innerHTML='';
+    j.data.forEach(m=>{const o=document.createElement('option');o.value=o.textContent=m.id;$('mod').appendChild(o)});
+    const co=document.createElement('option');co.value='custom';co.textContent='Своя модель...';$('mod').appendChild(co);
+    if(cur)setMod(cur);alert('Загружено: '+j.data.length);
+  }catch(e){alert('Ошибка: '+e.message)}
+};
+$('togBtn').onclick=()=>{$('sbar').style.display=$('sbar').style.display==='none'?'flex':'none'};
+$('clrBtn').onclick=()=>{msgs=[];$('chat').innerHTML=''};
+$('outBtn').onclick=()=>{localStorage.removeItem('gh_tk');location.reload()};
+$('attBtn').onclick=()=>$('fIn').click();
+$('fIn').onchange=e=>{const f=e.target.files.item(0);if(f)readImg(f)};
+document.onpaste=e=>{const i=[...(e.clipboardData?.items||[])].find(x=>x.type.startsWith('image/'));if(i)readImg(i.getAsFile())};
+function readImg(f){const r=new FileReader();r.onload=()=>{imgB64=r.result;$('pImg').src=imgB64;$('prev').style.display='flex'};r.readAsDataURL(f)}
+window.rmImg=()=>{imgB64=null;$('fIn').value='';$('prev').style.display='none'};
+function add(r,t,im){
+  const d=document.createElement('div');d.className='msg '+r;
+  if(t){const s=document.createElement('span');s.textContent=t;d.appendChild(s)}
+  if(im){const i=document.createElement('img');i.src=im;d.appendChild(i)}
+  $('chat').appendChild(d);$('chat').scrollTop=$('chat').scrollHeight;return d;
+}
+$('pr').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send()}};
+$('sndBtn').onclick=send;
+async function send(){
+  const t=$('pr').value.trim(),u=$('url').value.trim().replace(/\/+$/,''),k=$('key').value.trim(),m=getMod(),md=$('mode').value;
+  if((!t&&!imgB64)||!u||!k||!m)return alert('Заполни URL, Key, модель и текст');
+  const im=imgB64;$('pr').value='';rmImg();add('user',t,im);$('sndBtn').disabled=true;
+  if(md==='image'){
+    const b=add('assistant','Генерирую...');
+    try{
+      const r=await fetch(u+'/images/generations',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+k},body:JSON.stringify({model:m,prompt:t,n:1,size:'1024x1024'})});
+      if(!r.ok)throw new Error(r.status);
+      const j=await r.json(),it=j.data?.at(0),src=it?.url||(it?.b64_json?'data:image/png;base64,'+it.b64_json:null);
+      if(!src)throw new Error('Нет фото в ответе');
+      b.innerHTML='';const i=document.createElement('img');i.src=src;b.appendChild(i);
+    }catch(e){b.className='msg error';b.textContent='Ошибка: '+e.message}
+    finally{$('sndBtn').disabled=false}
+    return;
+  }
+  msgs.push(im?{role:'user',content:[{type:'text',text:t||'Что на фото?'},{type:'image_url',image_url:{url:im}}]}:{role:'user',content:t});
+  const b=add('assistant','...');
+  try{
+    const r=await fetch(u+'/chat/completions',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+k},body:JSON.stringify({model:m,messages:msgs,stream:true})});
+    if(!r.ok)throw new Error(r.status+': '+await r.text());
+    const rd=r.body.getReader(),dc=new TextDecoder();let full='';b.textContent='';
+    while(true){
+      const{done,value}=await rd.read();if(done)break;
+      for(const l of dc.decode(value,{stream:true}).split('\n')){
+        if(!l.startsWith('data: ')||l==='data: [DONE]')continue;
+        try{full+=JSON.parse(l.slice(6)).choices?.at(0)?.delta?.content||'';b.textContent=full;$('chat').scrollTop=$('chat').scrollHeight}catch{}
+      }
+    }
+    msgs.push({role:'assistant',content:full});
+  }catch(e){b.className='msg error';b.textContent='Ошибка: '+e.message;msgs.pop()}
+  finally{$('sndBtn').disabled=false}
+}
+</script>
+</body>
+</html>
